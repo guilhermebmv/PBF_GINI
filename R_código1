@@ -1,9 +1,25 @@
+# ======================== CONFIGURAÇÃO: altere apenas este bloco ========================
+# Pasta onde os dados e os resultados serão gravados.
 pasta <- "C:/PBF_TD2499"
-anos <- c(2017, 2019, 2022, 2023, 2024, 2025)
+# Anos da PNAD Contínua anual (1ª visita) a calcular. 2020 e 2021 não são comparáveis
+# (Auxílio Emergencial). Exemplo com todos os anos do trabalho: c(2017, 2019, 2022, 2023, 2024, 2025).
+anos <- c(2019, 2025)
+# Ano contra o qual os demais anos são testados.
 ano_base <- 2019
+# Par de anos detalhado linha por linha na pasta "anexo".
 par_anexo <- c("2019", "2025")
-robustez_2022_v5 <- TRUE
+# Pares (ano inicial, ano final) cuja variação do Gini é decomposta. Use só anos listados em "anos".
+# Exemplo: list(c("2017", "2025"), c("2019", "2022"), c("2019", "2025"), c("2022", "2025")).
+periodos <- list(c("2019", "2025"))
+# TRUE refaz 2022 com a 5ª visita, usada pelo IBGE em 2020-2022 (só vale se 2022 estiver em "anos").
+robustez_2022_v5 <- FALSE
+# TRUE calcula erros-padrão e intervalos com os 200 pesos de replicação do IBGE (mais lento).
 calcular_ep <- TRUE
+# Salário mínimo de cada ano (R$). Ao incluir um ano novo, acrescente o valor aqui;
+# em anos com mais de um valor, informe todos.
+sal_min <- list(`2017` = 937, `2018` = 954, `2019` = 998, `2022` = 1212,
+                `2023` = c(1302, 1320), `2024` = 1412, `2025` = 1518)
+# =========================================================================================
 
 options(timeout = 3600)
 dir.create(pasta, showWarnings = FALSE, recursive = TRUE)
@@ -16,8 +32,6 @@ invisible(lapply(pacotes, library, character.only = TRUE))
 
 vars <- c("V2005", "VD2003", "VD4019", "VD5008", "V5001A", "V5001A2", "V5002A", "V5002A2",
           "V5003A", "V5003A2", "V5004A", "V5004A2")
-sal_min <- list(`2017` = 937, `2018` = 954, `2019` = 998, `2022` = 1212,
-                `2023` = c(1302, 1320), `2024` = 1412, `2025` = 1518)
 fontes <- c(Trabalho = "f_trab", `Previdência acima do SM` = "f_prev_acima",
             `Transferências de 1 SM` = "f_1sm", `Bolsa Família` = "f_bf", `Outras rendas` = "f_outras")
 
@@ -38,9 +52,9 @@ ibge <- tibble(rotulo = c("2017", "2019", "2022v5", "2023", "2024", "2025"),
 
 rodadas <- data.frame(rotulo = as.character(anos), ano = anos, visita = 1)
 if (robustez_2022_v5 && 2022 %in% anos) rodadas <- rbind(rodadas, data.frame(rotulo = "2022v5", ano = 2022, visita = 5))
-pares <- list(c("2019", "2025"), c("2019", "2024"), c("2017", "2025"), c("2017", "2024"),
-              c("2019", "2023"), c("2019", "2022"), c("2022", "2025"), c("2022", "2024"),
-              c("2023", "2025"), c("2019", "2022v5"), c("2022v5", "2025"))
+pares <- unique(c(list(par_anexo), periodos))
+sem_sm <- setdiff(as.character(anos), names(sal_min))
+if (length(sem_sm) > 0) stop("Informe o salário mínimo de ", paste(sem_sm, collapse = ", "), " em sal_min.")
 
 carrega_ano <- function(ano, visita) {
   des <- get_pnadc(year = ano, interview = visita, vars = vars, design = TRUE,
@@ -379,8 +393,8 @@ if (nrow(t3) > 0) {
   grava(t3f, "tabelas/Tabela_3_decomposicao.csv")
 }
 
-per4 <- c("2017–2024", "2017–2025", "2019–2022", "2019–2022v5", "2019–2024", "2019–2025", "2022–2025")
-t4 <- var_gini %>% col_ic() %>% filter(periodo %in% per4) %>%
+per4 <- sapply(periodos, function(p) paste0(p[1], "–", p[2]))
+t4 <- var_gini %>% col_ic() %>% filter(periodo %in% per4) %>% arrange(match(periodo, per4)) %>%
   left_join(metodos_pbf %>% filter(metodo == "Decomposição do TD") %>% select(periodo, td = contrib, td_i = ic_inf, td_s = ic_sup), by = "periodo") %>%
   left_join(metodos_pbf %>% filter(metodo != "Decomposição do TD") %>% select(periodo, cf = contrib, cf_i = ic_inf, cf_s = ic_sup), by = "periodo") %>%
   transmute(Período = periodo,
@@ -516,7 +530,8 @@ if (nrow(d10) > 0) {
   if ("ic_inf" %in% names(d10)) g10 <- g10 + geom_errorbar(aes(xmin = ic_inf, xmax = ic_sup), width = 0.2, orientation = "y")
   salva(g10, "decomposicao_gini.png", w = 9, h = 5)
 }
-d11 <- filter(metodos_pbf, periodo %in% c("2019–2024", "2019–2025", "2022–2025", "2017–2025"))
+ano_fim <- as.character(max(anos))
+d11 <- filter(metodos_pbf, periodo %in% per4, grepl(paste0("–", ano_fim, "$"), periodo))
 if (nrow(d11) > 0) {
   g11 <- ggplot(d11, aes(periodo, contrib, fill = metodo)) +
     geom_col(position = position_dodge(0.85), width = 0.8) +
@@ -556,4 +571,3 @@ cat("\nTabela 4:\n"); print(as.data.frame(t4))
 if (exists("t3f")) { cat("\nTabela 3:\n"); print(as.data.frame(t3f)) }
 cat("=============================================\n")
 message("Pronto. Pastas: resultados, tabelas, anexo e graficos, em ", pasta)
-
